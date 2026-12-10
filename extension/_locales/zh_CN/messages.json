@@ -16,7 +16,7 @@
     "description": "保存当前会话的快捷键说明。"
   },
   "exactTabReuseComplete": {
-    "message": "刚打开的是重复页面，已切回原标签页。",
+    "message": "已将原页面移到当前位置，保留页面状态。",
     "description": "精确复用已有标签后的工具栏提示。"
   },
   "commandTogglePrivacyMode": {

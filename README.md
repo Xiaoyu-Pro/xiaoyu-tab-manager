@@ -249,9 +249,9 @@ Pinned tabs are skipped by every bulk-close and duplicate-cleanup action.
 
 ### Reuse Identical Tabs
 
-Turn on **Settings → Tabs → Reuse identical tabs**. Then load a URL in a new foreground tab or click a link that opens a new foreground tab. If an existing page in the same browser profile has the exact URL, Xiaoyu switches to it, closes only the new tab, and shows a brief Chrome toolbar message. No system notification or website permission is needed. Query parameters, their order, and fragments are all compared. The feature is off by default and leaves existing-tab navigation, reloads, background tabs, and session restores alone.
+Turn on **Settings → Tabs → Reuse identical tabs**. Then load a URL in a new foreground tab or click a link that opens a new foreground tab. Xiaoyu moves an eligible exact-URL existing page into the new tab's window and position, activates and verifies it, then closes only the new tab. The existing page is not navigated again, preserving its page state. A Chrome toolbar message lasts five seconds. Pinned, grouped, discarded, and still-loading existing tabs are not moved. No system notification or website permission is needed. Query parameters, their order, and fragments are all compared. The feature is off by default and leaves existing-tab navigation, reloads, background tabs, and session restores alone.
 
-For a foreground tab opened by a link, Xiaoyu also checks address changes during the first two seconds of its initial load, as long as Chrome still reports the same opener. This covers early redirects and in-page URL changes, including redirects across domains. It stops checking once the initial load completes.
+For a foreground tab opened by a link, Xiaoyu checks address changes for up to fifteen seconds from the initial load while Chrome reports the same opener; redirects do not restart this deadline. Moving, activating, and closing have a separate two-second deadline. This covers early redirects and in-page URL changes, including redirects across domains. It stops checking once the initial load completes. If moving or verification fails, both surviving pages are retained.
 
 Links opened by desktop apps such as Codex can also qualify when Chrome opens them in an existing window and reports an already loaded opener. Using Chrome's **Duplicate** command deliberately keeps both copies.
 

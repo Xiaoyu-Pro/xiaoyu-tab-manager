@@ -5,6 +5,8 @@
   const ENABLED_KEY = 'xiaoyuExactTabReuseEnabled';
   const CANDIDATES_KEY = 'xiaoyuExactTabReuseCandidates';
   const NEW_TAB_TTL = 120_000;
+  // 内部站点的连续中转可超过两秒；观察期限与实际操作期限分开。
+  const OBSERVATION_TTL = 15_000;
   const ATTEMPT_TTL = 2_000;
   const NEW_WINDOW_GRACE = 2_000;
 
@@ -36,9 +38,10 @@
       && tab.status === 'complete' && tab.url === url && (!tab.pendingUrl || tab.pendingUrl === url);
   }
 
-  /** 优先同一窗口，再选最近活跃页；tabId 提供稳定的最后排序。 */
+  /** 只移动无保护的旧页，优先同窗口，再选最近活跃页。 */
   function selectTarget(tabs, source, url, candidates) {
-    return tabs.filter(tab => tab.id !== source.id && !candidates.has(tab.id) && isExactTarget(tab, url))
+    return tabs.filter(tab => tab.id !== source.id && !candidates.has(tab.id)
+      && isUnprotected(tab) && isExactTarget(tab, url))
       .sort((a, b) => Number(b.windowId === source.windowId) - Number(a.windowId === source.windowId)
         || (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0) || a.id - b.id)[0];
   }
@@ -77,7 +80,7 @@
       }
       for (const [id, entry] of candidates) {
         if (!(now() - entry?.createdAt < NEW_TAB_TTL)
-            || (entry.firstLoadAt !== undefined && now() - entry.firstLoadAt >= ATTEMPT_TTL)) candidates.delete(id);
+            || (entry.firstLoadAt !== undefined && now() - entry.firstLoadAt >= OBSERVATION_TTL)) candidates.delete(id);
       }
       return candidates;
     }
@@ -158,7 +161,7 @@
       }
     }
 
-    /** 聚焦并复核后关闭源标签；仅未找到目标时允许继续观察本次加载。 */
+    /** 将旧页移至新页所在位置；确认激活成功后只关闭本次新页。 */
     async function reuseTab(source, run) {
       let phase = 'match';
       let outcome = 'skipped';
@@ -178,21 +181,32 @@
         ]);
         if (!currentSource.active || !sourceWindow.focused || sourceWindow.type !== 'normal' || sourceWindow.incognito
             || (run.openerTabId !== undefined && currentSource.openerTabId !== run.openerTabId)
-            || !sourceMatches(currentSource, source, url) || !isExactTarget(currentTarget, url)
+            || !Number.isInteger(currentSource.index)
+            || !sourceMatches(currentSource, source, url) || !isUnprotected(currentTarget) || !isExactTarget(currentTarget, url)
             || currentTarget.windowId !== target.windowId || targetWindow.type !== 'normal' || targetWindow.incognito
             || !await allowed(run)) return;
+        phase = 'move';
+        await api.tabs.move(target.id, { windowId: source.windowId, index: currentSource.index });
+        phase = 'activate';
+        const [movedSource, movedTarget, currentWindow] = await Promise.all([
+          api.tabs.get(source.id), api.tabs.get(target.id), api.windows.get(source.windowId),
+        ]);
+        // 跨窗移入的活动旧页可能被 Chrome 自动激活，这也属于预期的目标激活。
+        if ((!movedSource.active && !movedTarget.active) || !currentWindow.focused || currentWindow.type !== 'normal' || currentWindow.incognito
+            || (run.openerTabId !== undefined && movedSource.openerTabId !== run.openerTabId)
+            || !sourceMatches(movedSource, source, url) || !isUnprotected(movedTarget) || !isExactTarget(movedTarget, url)
+            || movedTarget.windowId !== source.windowId || movedTarget.index !== currentSource.index
+            || !await allowed(run)) return;
         await api.tabs.update(target.id, { active: true });
-        if (!targetWindow.focused) {
-          await api.windows.update(target.windowId, targetWindow.state === 'minimized'
-            ? { state: 'normal', focused: true } : { focused: true });
-        }
         phase = 'verify';
         if (!await allowed(run)) return;
         const [finalSource, finalTarget, focusedWindow] = await Promise.all([
-          api.tabs.get(source.id), api.tabs.get(target.id), api.windows.get(target.windowId),
+          api.tabs.get(source.id), api.tabs.get(target.id), api.windows.get(source.windowId),
         ]);
         if (run.cancelled || now() - startedAt >= ATTEMPT_TTL || !sourceMatches(finalSource, source, url)
-            || !isExactTarget(finalTarget, url) || finalTarget.windowId !== target.windowId || !finalTarget.active
+            || (run.openerTabId !== undefined && finalSource.openerTabId !== run.openerTabId)
+            || !isUnprotected(finalTarget) || !isExactTarget(finalTarget, url)
+            || finalTarget.windowId !== source.windowId || finalTarget.index !== currentSource.index || !finalTarget.active
             || !focusedWindow.focused || focusedWindow.type !== 'normal' || focusedWindow.incognito) return;
         phase = 'close';
         await api.tabs.remove(source.id);
@@ -208,7 +222,7 @@
       }
     }
 
-    /** 首次加载未命中时，仅在短窗口内跟进同一前台链接新页的已提交改址。 */
+    /** 在十五秒内跟进同次链接改址；每次匹配的执行期限独立计时。 */
     function onUpdated(tabId, change, tab) {
       if (attempt?.id === tabId) {
         if (!sourceMatches(tab, attempt, attempt.url) || (attempt.completed && change.status === 'loading')) attempt.cancelled = true;
@@ -237,16 +251,16 @@
           return;
         }
         const firstLoadAt = candidate.firstLoadAt ?? startedAt;
-        // 沿用首个地址的期限，多次改址也不重新计时。
+        // 观察从首次加载计时，不随改址续期；实际移动、激活和关页另限两秒。
         attempt = {
-          id: tabId, windowId: tab.windowId, url, startedAt: firstLoadAt,
+          id: tabId, windowId: tab.windowId, url, startedAt,
           directOpen: candidate.directOpen, openerTabId: following || candidate.directOpen ? candidate.openerTabId : undefined,
           cancelled: false, completed: false,
         };
         try {
           await saveCandidates();
           if (await reuseTab(tab, attempt) === 'no-target' && sameOpener
-              && revision === eventRevision && now() - firstLoadAt < ATTEMPT_TTL) {
+              && revision === eventRevision && now() - firstLoadAt < OBSERVATION_TTL) {
             candidates.set(tabId, { ...candidate, firstLoadAt });
             await saveCandidates();
           }

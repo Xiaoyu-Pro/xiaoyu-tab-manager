@@ -10,6 +10,7 @@ import { testPackageContract } from './package-contract.mjs';
 import { testKeywordMappings } from './keyword-mappings.test.mjs';
 import { testShortcutLibrary } from './shortcut-library.test.mjs';
 import { testDashboardCleanup } from './dashboard-cleanup.test.mjs';
+import { testXiaoyuTabReuse } from './xiaoyu-tab-reuse.test.mjs';
 
 const require = createRequire(import.meta.url);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -1168,4 +1169,5 @@ await testToolsService();
 testBrandContract(root);
 testPackageContract();
 
+await testXiaoyuTabReuse();
 console.log('Unit tests passed.');

@@ -16,7 +16,7 @@
     "description": "Keyboard shortcut description for saving the current session."
   },
   "exactTabReuseComplete": {
-    "message": "That page was already open. Switched back to the original tab.",
+    "message": "Moved the existing page here and kept its state.",
     "description": "Toolbar message shown after an exact-URL tab is reused."
   },
   "commandTogglePrivacyMode": {

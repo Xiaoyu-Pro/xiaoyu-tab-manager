@@ -11,6 +11,7 @@ import { testKeywordSearch } from '../tests/keyword-search-browser.mjs';
 import { testShortcutLibraryBrowser } from '../tests/shortcut-library-browser.mjs';
 import { testDashboardCleanupBrowser } from '../tests/dashboard-cleanup-browser.mjs';
 import { testShortcutOrderingBrowser } from '../tests/shortcut-order-browser.mjs';
+import { testXiaoyuTabReuseBrowser } from '../tests/xiaoyu-tab-reuse-browser.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const extensionDir = process.env.EXTENSION_DIR ? resolve(process.env.EXTENSION_DIR) : join(root, 'extension');
@@ -85,11 +86,12 @@ class CdpPage {
     await this.waitFor('document.readyState === "complete"');
   }
 
+  /** 等待同步或异步条件的真实结果，不能把未完成的 Promise 当成成功。 */
   async waitFor(expression, timeoutMs = 5000) {
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {
       try {
-        if (await this.evaluate(`Boolean(${expression})`)) return;
+        if (await this.evaluate(`Promise.resolve(${expression}).then(Boolean)`)) return;
       } catch {}
       await sleep(80);
     }
@@ -251,6 +253,7 @@ async function main() {
     await testKeywordSearch(page, extensionBase);
     await testShortcutLibraryBrowser(page, extensionBase);
     await testShortcutOrderingBrowser(page, extensionBase);
+    await testXiaoyuTabReuseBrowser(page, url => openExtensionPage(port, url));
     await page.waitFor('document.querySelectorAll("[data-organization-view]").length === 4');
     const brandState = await page.evaluate(`({
       title: document.title,
