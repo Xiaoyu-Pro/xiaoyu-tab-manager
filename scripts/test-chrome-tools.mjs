@@ -250,6 +250,11 @@ async function main() {
 
     page = await openExtensionPage(port, `${extensionBase}/index.html`);
     await page.waitFor('document.querySelector("#themeCurrentBtn")');
+    // 可单独验证真实去重事件，避免其它页面用例阻挡浏览器版本差异排查。
+    if (process.env.XIAOYU_QA_SUITE === 'tab-reuse') {
+      await testXiaoyuTabReuseBrowser(page, url => openExtensionPage(port, url));
+      return;
+    }
     await testKeywordSearch(page, extensionBase);
     await testShortcutLibraryBrowser(page, extensionBase);
     await testShortcutOrderingBrowser(page, extensionBase);

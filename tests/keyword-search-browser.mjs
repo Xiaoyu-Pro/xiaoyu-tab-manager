@@ -264,6 +264,8 @@ export async function testKeywordSearch(page, extensionBase) {
     assert.equal(await page.evaluate(`document.querySelector('.keyword-search-option[aria-selected="true"]').textContent.includes('评测')`), true);
     await press(page, 'Enter', 13);
     await page.waitFor(`document.querySelector('#keywordSearchResults').hidden`);
+    // 下拉框关闭早于新页提交地址，等待 Chrome 完成后再核对完整 URL。
+    await page.waitFor(`chrome.tabs.query({}).then(tabs => tabs.some(tab => tab.url === ${JSON.stringify(`${base}/b?orgId=2&refresh=5m`)}))`);
     const opened = await page.evaluate(`chrome.tabs.query({}).then(tabs => tabs.filter(tab => tab.url?.startsWith(${JSON.stringify(base)})).map(tab => tab.url))`);
     assert.deepEqual(opened, [`${base}/b?orgId=2&refresh=5m`]);
     assert.equal(await page.evaluate(`chrome.tabs.query({}).then(tabs => tabs.length)`), before + 1);
@@ -271,6 +273,7 @@ export async function testKeywordSearch(page, extensionBase) {
     await search(page, '看板');
     await page.evaluate(`document.querySelector('.keyword-search-option').click()`);
     await page.waitFor(`document.querySelector('#keywordSearchResults').hidden`);
+    await page.waitFor(`chrome.tabs.query({}).then(tabs => tabs.some(tab => tab.url === ${JSON.stringify(`${base}/a?orgId=1&from=now#hour`)}))`);
     assert.deepEqual(await page.evaluate(`chrome.tabs.query({}).then(tabs => tabs.filter(tab => tab.url?.startsWith(${JSON.stringify(base)})).map(tab => tab.url))`), [`${base}/a?orgId=1&from=now#hour`]);
     await page.evaluate(`chrome.tabs.query({}).then(tabs => Promise.all(tabs.filter(tab => tab.url?.startsWith(${JSON.stringify(base)})).map(tab => chrome.tabs.remove(tab.id))))`);
 
@@ -342,6 +345,8 @@ export async function testKeywordSearch(page, extensionBase) {
     assert.deepEqual(page.errors, []);
     console.log('Keyword search browser regression passed (CRUD, group colors, HEX/RGB, persistence, failures, swatch sync, keyboard, privacy, themes, 6 viewports, top-left search).');
   } finally {
-    await new Promise(resolve => server.close(resolve));
+    const closed = new Promise(resolve => server.close(resolve));
+    server.closeAllConnections();
+    await closed;
   }
 }

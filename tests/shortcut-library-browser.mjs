@@ -323,6 +323,8 @@ export async function testShortcutLibraryBrowser(page, extensionBase) {
     await page.evaluate(`chrome.storage.local.remove('keywordPageMappings'); localStorage.removeItem('organizationView'); localStorage.removeItem('tab-out-theme'); localStorage.removeItem('tab-out-language')`);
     await page.navigate(`${extensionBase}/index.html`);
     await page.waitFor('document.querySelector("[data-organization-view=domain]")');
-    await new Promise(resolve => server.close(resolve));
+    const closed = new Promise(resolve => server.close(resolve));
+    server.closeAllConnections();
+    await closed;
   }
 }

@@ -89,9 +89,9 @@ async function link(run, f) {
 }
 
 /** 验证只移动旧页到新槽位，保留旧页对象和状态，不导航或激活其它窗口。 */
-function assertReused(f, expectedIndex = 2) {
+function assertReused(f, expectedIndex = 2, requestedIndex = 2) {
   assert.deepEqual(f.calls.filter(([kind]) => ['move', 'activate', 'close', 'popup'].includes(kind)), [
-    ['move', 20, { windowId: 1, index: 2 }], ['activate', 20], ['close', 10], ['popup', { windowId: 1 }],
+    ['move', 20, { windowId: 1, index: requestedIndex }], ['activate', 20], ['close', 10], ['popup', { windowId: 1 }],
   ]);
   assert.equal(f.tabs.has(10), false);
   assert.equal(f.tabs.get(20), f.target);
@@ -103,8 +103,47 @@ function assertReused(f, expectedIndex = 2) {
   assert.doesNotMatch(JSON.stringify(f.session), /https?:\/\//);
 }
 
-/** 覆盖 2020 ms 中转回归、新位置复用、手动复制及删除前后的失败隔离。 */
+/** 覆盖移动后来源清空、中转观察、新位置复用、手动复制及失败隔离。 */
 export async function testXiaoyuTabReuse(service = currentService) {
+  // 重放现场：33 号槽位的新页匹配旧页，旧页 32→33 后来源字段消失。
+  for (const clearedAt of ['move', 'activate']) {
+    const f = fixture(service);
+    f.source.index = 33;
+    Object.assign(f.target, {windowId: 1, index: 32});
+    for (let index = 2; index < 32; index++) {
+      f.tabs.set(100 + index, {id: 100 + index, windowId: 1, index, active: false,
+        status: 'complete', url: `https://neighbor.example.test/${index}`});
+    }
+    const run = f.controller();
+    f.state.time = 5074;
+    await link(run, f);
+    f.state.time = 5736;
+    await loading(run, f, TRANSIT);
+    f.state.time = 6817;
+    await loading(run, f, `${TRANSIT}?step=2`);
+    f.state.time = 7842;
+    f.state.hook = phase => {
+      if (phase === clearedAt) { f.state.time += 28; delete f.source.openerTabId; }
+    };
+    await loading(run, f);
+    assertReused(f, 32, 33);
+  }
+  // 清空只在本次移动成功后允许；预先丢失或替换为其它来源仍须保留新页。
+  for (const changeAt of ['before', 'match', 'move', 'activate']) {
+    const f = fixture(service);
+    const run = f.controller();
+    await link(run, f);
+    await loading(run, f, TRANSIT);
+    if (changeAt === 'before') delete f.source.openerTabId;
+    else if (changeAt === 'match') {
+      const query = f.api.tabs.query;
+      f.api.tabs.query = async () => { const result = await query(); delete f.source.openerTabId; return result; };
+    }
+    else f.state.hook = phase => { if (phase === changeAt) f.source.openerTabId = 8; };
+    await loading(run, f);
+    assert.equal(f.calls.some(([kind]) => kind === 'close'), false, changeAt);
+    assert.equal(f.tabs.has(10), true);
+  }
   for (const delay of [2020, 14_999]) {
     const f = fixture(service);
     let run = f.controller();
@@ -226,5 +265,5 @@ export async function testXiaoyuTabReuse(service = currentService) {
     await loading(run, f);
     assert.deepEqual(f.calls, [], cancel);
   }
-  console.log('Xiaoyu tab reuse passed (2020ms/15s redirects, independent 2s execution, worker resume, exact URLs, slot move, manual copies, protected tabs, race/failure safety).');
+  console.log('Xiaoyu tab reuse passed (post-move opener-clear replay, strict pre-move/changed-opener guards, 2020ms/15s redirects, independent 2s execution, worker resume, exact URLs, slot move, manual copies, protected tabs, race/failure safety).');
 }

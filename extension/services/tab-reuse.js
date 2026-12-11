@@ -32,6 +32,12 @@
     return !!tab && !tab.incognito && !tab.pinned && !tab.discarded && (tab.groupId ?? -1) === -1;
   }
 
+  /** 移动前严格核对来源，仅成功移动后的复核允许 Chrome 清空可选来源字段。 */
+  function matchesOpener(tab, run, allowClearedAfterMove = false) {
+    return run.openerTabId === undefined || tab.openerTabId === run.openerTabId
+      || (allowClearedAfterMove && tab.openerTabId === undefined);
+  }
+
   /** 仅比较完整 URL，并排除挂起其它导航、已卸载或尚未稳定的目标。 */
   function isExactTarget(tab, url) {
     return !!tab && Number.isInteger(tab.id) && !tab.incognito && !tab.discarded
@@ -161,7 +167,7 @@
       }
     }
 
-    /** 将旧页移至新页所在位置；确认激活成功后只关闭本次新页。 */
+    /** 将旧页移至新位置，兼容移动后的来源清空；最终复核成功才关闭本次新页。 */
     async function reuseTab(source, run) {
       let phase = 'match';
       let outcome = 'skipped';
@@ -180,7 +186,7 @@
           api.windows.get(source.windowId), api.windows.get(target.windowId),
         ]);
         if (!currentSource.active || !sourceWindow.focused || sourceWindow.type !== 'normal' || sourceWindow.incognito
-            || (run.openerTabId !== undefined && currentSource.openerTabId !== run.openerTabId)
+            || !matchesOpener(currentSource, run)
             || !Number.isInteger(currentSource.index)
             || !sourceMatches(currentSource, source, url) || !isUnprotected(currentTarget) || !isExactTarget(currentTarget, url)
             || currentTarget.windowId !== target.windowId || targetWindow.type !== 'normal' || targetWindow.incognito
@@ -193,7 +199,7 @@
         ]);
         // 跨窗移入的活动旧页可能被 Chrome 自动激活，这也属于预期的目标激活。
         if ((!movedSource.active && !movedTarget.active) || !currentWindow.focused || currentWindow.type !== 'normal' || currentWindow.incognito
-            || (run.openerTabId !== undefined && movedSource.openerTabId !== run.openerTabId)
+            || !matchesOpener(movedSource, run, true)
             || !sourceMatches(movedSource, source, url) || !isUnprotected(movedTarget) || !isExactTarget(movedTarget, url)
             || movedTarget.windowId !== source.windowId || movedTarget.index !== currentSource.index
             || !await allowed(run)) return;
@@ -204,10 +210,15 @@
           api.tabs.get(source.id), api.tabs.get(target.id), api.windows.get(source.windowId),
         ]);
         if (run.cancelled || now() - startedAt >= ATTEMPT_TTL || !sourceMatches(finalSource, source, url)
-            || (run.openerTabId !== undefined && finalSource.openerTabId !== run.openerTabId)
+            || !matchesOpener(finalSource, run, true)
             || !isUnprotected(finalTarget) || !isExactTarget(finalTarget, url)
             || finalTarget.windowId !== source.windowId || finalTarget.index !== currentSource.index || !finalTarget.active
             || !focusedWindow.focused || focusedWindow.type !== 'normal' || focusedWindow.incognito) return;
+        if (run.openerTabId !== undefined && finalSource.openerTabId === undefined) {
+          log.info('[Xiaoyu tab reuse] source verified', {
+            sourceId: source.id, targetId: target.id, reason: 'opener-cleared-after-move',
+          });
+        }
         phase = 'close';
         await api.tabs.remove(source.id);
         outcome = 'closed';
